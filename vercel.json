@@ -11,5 +11,9 @@
       "src": "/(.*)",
       "dest": "api/index.py"
     }
-  ]
+  ],
+  "env": {
+    "X402_PAY_TO": "0x24b41A1A536aA9969AEC93aDf2E2f4A9eC22c2Dc",
+    "X402_FACILITATOR_URL": "https://facilitator.payai.network"
+  }
 }
