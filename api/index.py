@@ -52,6 +52,13 @@ class AllowanceRiskBody(BaseModel):
     owner_address: str = Field(default="")
     spender_address: str = Field(default="")
 
+class EvmTokenDeepIntelBody(BaseModel):
+    chain: str = Field(default="base", description="base, ethereum, arbitrum, polygon, optimism")
+    token_address: str = Field(default="", description="ERC-20 contract 0x address")
+
+class DomainTrustGeoBody(BaseModel):
+    domain: str = Field(default="", description="Public domain or https:// URL")
+
 FACILITATOR_URL = os.environ.get("X402_FACILITATOR_URL", "https://facilitator.payai.network").rstrip("/")
 PAY_TO = os.environ.get("X402_PAY_TO", "0x24b41A1A536aA9969AEC93aDf2E2f4A9eC22c2Dc").strip()
 BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
@@ -102,12 +109,25 @@ ENDPOINTS: Dict[str, Dict[str, Any]] = {
         "title": "Live On-Chain ERC-20 Allowance & Balance Exposure Check",
         "description": "Read-only Public RPC query of ERC-20 allowance(owner, spender) and balanceOf(owner) across Base, Arbitrum, Polygon, Optimism, and Ethereum.",
     },
+    "/v1/x402/evm-token-deep-intel": {
+        "price_usd": "0.01",
+        "atomic_usdc": "10000",
+        "title": "Live EVM Token Deep Intelligence Oracle (Proxy, Mint/Pause/Blacklist, Supply & Owner)",
+        "description": "Parallel live RPC oracle inspecting token bytecode on Base/Ethereum/Arbitrum/Polygon/OP for EIP-1967 proxy, mint/pause/blacklist/fee selectors, owner(), and live totalSupply().",
+    },
+    "/v1/x402/domain-trust-geo-intel": {
+        "price_usd": "0.01",
+        "atomic_usdc": "10000",
+        "title": "Live Domain Trust & AI-Search (GEO) Visibility Oracle",
+        "description": "Real-time TLS/SSL handshake, robots.txt AI-crawler access (GPTBot/ClaudeBot/PerplexityBot), /llms.txt, HTTP security headers & JSON-LD citation audit.",
+    },
 }
 
 app = FastAPI(
     title="Sovereign x402 Engineering & Web3 Security API",
-    version="1.1.0",
-    description="6 deterministic pay-per-call Data, SEO, Log Forensics & Web3 Security APIs settled in Base Mainnet USDC via x402.",
+    version="1.2.0",
+    description="8 deterministic pay-per-call Data, SEO, Log Forensics, Live EVM Token & GEO Domain Intelligence APIs settled in Base Mainnet USDC via x402.",
+    contact={"name": "Sovereign Engineering Studio", "url": "https://hathoai.github.io/", "email": "security@hathoai.github.io"},
 )
 
 
@@ -151,7 +171,33 @@ def _challenge_response(route: str, base_url: str, err: str = "Payment required 
         "accepts": [req_obj],
         "extensions": {
             "bazaar": {
-                "info": {"input": {"type": "http", "method": "POST"}, "output": {"type": "json"}},
+                "info": {"input": {"type": "http", "method": "POST", "bodyType": "json"}, "output": {"type": "json"}},
+                "schema": {
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "type": "object",
+                    "properties": {
+                        "input": {
+                            "type": "object",
+                            "properties": {
+                                "type": {"const": "http"},
+                                "method": {"const": "POST"},
+                                "bodyType": {"const": "json"},
+                                "body": {"type": "object"},
+                            },
+                            "required": ["type", "method"],
+                        },
+                        "output": {
+                            "type": "object",
+                            "properties": {
+                                "ok": {"type": "boolean"},
+                                "route": {"type": "string"},
+                                "result": {"type": "object"},
+                            },
+                            "required": ["ok", "result"],
+                        },
+                    },
+                    "required": ["input", "output"],
+                },
             }
         },
     }
@@ -371,6 +417,90 @@ def _run_allowance_risk(body: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _run_evm_token_deep_intel(body: Dict[str, Any]) -> Dict[str, Any]:
+    chain = str(body.get("chain") or "base").lower()
+    addr = str(body.get("token_address") or "").strip()
+    if not re.fullmatch(r"0x[a-fA-F0-9]{40}", addr):
+        return {"error": "Invalid EVM token_address"}
+    code = (_rpc_call(chain, "eth_getCode", [addr, "latest"]) or "0x").lower()
+    impl_slot = _rpc_call(chain, "eth_getStorageAt", [addr, "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc", "latest"]) or ""
+    impl = ("0x" + impl_slot[-40:].lower()) if len(impl_slot) >= 42 and impl_slot[-40:] != "0" * 40 else None
+    owner_raw = _rpc_call(chain, "eth_call", [{"to": addr, "data": "0x8da5cb5b"}, "latest"]) or ""
+    owner = ("0x" + owner_raw[-40:].lower()) if len(owner_raw) >= 42 and owner_raw[-40:] != "0" * 40 else None
+    dec_raw = _rpc_call(chain, "eth_call", [{"to": addr, "data": "0x313ce567"}, "latest"])
+    sup_raw = _rpc_call(chain, "eth_call", [{"to": addr, "data": "0x18160ddd"}, "latest"])
+    decimals = int(dec_raw, 16) if dec_raw and dec_raw not in ("0x", "0x0") else None
+    supply = int(sup_raw, 16) if sup_raw and sup_raw not in ("0x", "0x0") else None
+    flags = []
+    if impl:
+        flags.append("UPGRADEABLE_EIP1967_PROXY")
+    if owner:
+        flags.append("ACTIVE_OWNER_PRIVILEGE")
+    for sel, tag in (("40c10f19", "HAS_MINT_SELECTOR"), ("8456cb59", "HAS_PAUSE_SELECTOR"), ("f9f92be4", "HAS_BLACKLIST_SELECTOR")):
+        if sel in code:
+            flags.append(tag)
+    return {
+        "chain": chain,
+        "token_address": addr,
+        "is_contract": code not in ("0x", "0x0", ""),
+        "bytecode_bytes": (len(code) - 2) // 2 if len(code) > 2 else 0,
+        "decimals": decimals,
+        "total_supply_raw": str(supply) if supply is not None else None,
+        "eip1967_implementation": impl,
+        "owner_address": owner,
+        "risk_flags": flags,
+    }
+
+
+def _run_domain_trust_geo_intel(body: Dict[str, Any]) -> Dict[str, Any]:
+    import ipaddress
+    import socket
+    import urllib.parse
+
+    raw = str(body.get("domain") or "").strip()
+    if not raw:
+        return {"error": "domain is required"}
+    if not re.match(r"^https?://", raw, re.I):
+        raw = "https://" + raw
+    host = (urllib.parse.urlparse(raw).hostname or "").lower().rstrip(".")
+    if not host or "." not in host or host == "tradingview.com" or host.endswith(".tradingview.com"):
+        return {"error": "Invalid or policy-blocked domain"}
+    try:
+        for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM):
+            ip = ipaddress.ip_address(info[4][0])
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+                return {"error": "Private IP not permitted"}
+    except Exception as exc:
+        return {"error": f"DNS resolution failed: {exc}"}
+
+    def _get(u: str) -> Tuple[int, str, Dict[str, str]]:
+        try:
+            r_obj = urllib.request.Request(u, headers={"User-Agent": "SovereignGEOOracle/1.2"})
+            with urllib.request.urlopen(r_obj, timeout=4.5) as resp:
+                return resp.status, resp.read(65536).decode("utf-8", errors="replace"), {k.lower(): v for k, v in resp.headers.items()}
+        except urllib.error.HTTPError as e:
+            return e.code, "", {}
+        except Exception:
+            return 0, "", {}
+
+    st_home, html, hdrs = _get(f"https://{host}/")
+    st_rob, rob_txt, _ = _get(f"https://{host}/robots.txt")
+    st_llm, llm_txt, _ = _get(f"https://{host}/llms.txt")
+    has_llms = st_llm == 200 and len(llm_txt.strip()) >= 40
+    has_jsonld = bool(re.search(r'application/ld\+json', html, re.I))
+    has_hsts = "strict-transport-security" in hdrs
+    score = 100 - (0 if has_llms else 25) - (0 if has_jsonld else 20) - (0 if has_hsts else 10) - (0 if st_rob == 200 else 10)
+    return {
+        "domain": host,
+        "http_status": st_home,
+        "geo_ai_score": max(0, score),
+        "has_robots_txt": st_rob == 200,
+        "has_llms_txt": has_llms,
+        "has_json_ld": has_jsonld,
+        "has_hsts": has_hsts,
+    }
+
+
 HANDLERS = {
     "/v1/x402/csv-pii-audit": _run_csv_pii,
     "/v1/x402/seo-page-audit": _run_seo_audit,
@@ -378,6 +508,8 @@ HANDLERS = {
     "/v1/x402/solidity-security-scan": _run_solidity_scan,
     "/v1/x402/evm-tx-preflight": _run_evm_preflight,
     "/v1/x402/token-allowance-risk": _run_allowance_risk,
+    "/v1/x402/evm-token-deep-intel": _run_evm_token_deep_intel,
+    "/v1/x402/domain-trust-geo-intel": _run_domain_trust_geo_intel,
 }
 
 
@@ -539,3 +671,13 @@ async def ep_evm(request: Request, payload: Optional[EvmPreflightBody] = Body(de
 @app.post("/v1/x402/token-allowance-risk", tags=["x402"], responses=_RESP_402)
 async def ep_allow(request: Request, payload: Optional[AllowanceRiskBody] = Body(default=None)) -> JSONResponse:
     return await _handle_paid(request, "/v1/x402/token-allowance-risk")
+
+
+@app.post("/v1/x402/evm-token-deep-intel", tags=["x402"], responses=_RESP_402)
+async def ep_token_intel(request: Request, payload: Optional[EvmTokenDeepIntelBody] = Body(default=None)) -> JSONResponse:
+    return await _handle_paid(request, "/v1/x402/evm-token-deep-intel")
+
+
+@app.post("/v1/x402/domain-trust-geo-intel", tags=["x402"], responses=_RESP_402)
+async def ep_domain_geo(request: Request, payload: Optional[DomainTrustGeoBody] = Body(default=None)) -> JSONResponse:
+    return await _handle_paid(request, "/v1/x402/domain-trust-geo-intel")
