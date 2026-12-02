@@ -19,6 +19,12 @@ def test_health_and_discovery():
     assert llms.status_code == 200
     assert "Base Mainnet USDC" in llms.text
 
+    assert client.get("/.well-known/x402.json").status_code == 200
+    assert client.get("/agents.json").status_code == 200
+    mcp = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert mcp.status_code == 200
+    assert len(mcp.json()["result"]["tools"]) == 7
+
 
 def test_all_six_endpoints_return_honest_402():
     routes = [

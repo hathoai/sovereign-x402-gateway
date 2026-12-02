@@ -21,8 +21,36 @@ import urllib.error
 import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import FastAPI, Request
+from fastapi import Body, FastAPI, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
+from pydantic import BaseModel, Field
+
+class CsvPiiBody(BaseModel):
+    csv_text: str = Field(default="", description="Raw CSV/TSV text to profile and redact")
+    pii_mode: str = Field(default="mask", description="mask or none")
+
+class SeoAuditBody(BaseModel):
+    html: str = Field(default="", description="Raw HTML5 document")
+    page_path: str = Field(default="/index.html")
+
+class LogForensicsBody(BaseModel):
+    log_text: str = Field(default="", description="Raw Nginx/Apache access log lines")
+
+class SolidityScanBody(BaseModel):
+    solidity_code: str = Field(default="", description="Solidity smart contract source code")
+    filename: str = Field(default="Contract.sol")
+
+class EvmPreflightBody(BaseModel):
+    chain: str = Field(default="base")
+    to_address: str = Field(default="")
+    calldata_hex: str = Field(default="0x")
+    value_wei: str = Field(default="0")
+
+class AllowanceRiskBody(BaseModel):
+    chain: str = Field(default="base")
+    token_address: str = Field(default="")
+    owner_address: str = Field(default="")
+    spender_address: str = Field(default="")
 
 FACILITATOR_URL = os.environ.get("X402_FACILITATOR_URL", "https://facilitator.payai.network").rstrip("/")
 PAY_TO = os.environ.get("X402_PAY_TO", "0x24b41A1A536aA9969AEC93aDf2E2f4A9eC22c2Dc").strip()
@@ -375,6 +403,7 @@ async def health() -> Dict[str, Any]:
 
 
 @app.get("/.well-known/x402")
+@app.get("/.well-known/x402.json")
 async def well_known_x402(request: Request) -> Dict[str, Any]:
     base = _public_base(request)
     return {
@@ -431,31 +460,82 @@ async def _handle_paid(request: Request, route: str) -> JSONResponse:
     return JSONResponse(status_code=200, content={"ok": True, "route": route, "settlement": settlement, "result": result})
 
 
-@app.post("/v1/x402/csv-pii-audit")
-async def ep_csv(request: Request) -> JSONResponse:
+@app.get("/agents.json")
+async def agents_json(request: Request) -> Dict[str, Any]:
+    base = _public_base(request)
+    return {
+        "schema_version": "1.0",
+        "name": "Sovereign Engineering & Web3 Security x402 API",
+        "hub_url": "https://hathoai.github.io/",
+        "mcp_http_endpoint": f"{base}/mcp",
+        "x402_discovery": f"{base}/.well-known/x402",
+        "openapi": f"{base}/openapi.json",
+        "llms_txt": f"{base}/llms.txt",
+        "payTo": PAY_TO,
+        "network": "eip155:8453",
+        "endpoints": [{"path": rt, "method": "POST", "price_usd": float(m["price_usd"]), "title": m["title"]} for rt, m in ENDPOINTS.items()],
+    }
+
+
+@app.post("/mcp", tags=["MCP Streamable HTTP"])
+async def mcp_http(request: Request) -> JSONResponse:
+    base = _public_base(request)
+    try:
+        msg = await request.json()
+    except Exception:
+        return JSONResponse(status_code=400, content={"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
+    req_id = msg.get("id")
+    method = str(msg.get("method") or "")
+    params = msg.get("params") or {}
+    if method == "initialize":
+        return JSONResponse(content={"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}, "serverInfo": {"name": "sovereign-x402-gateway-mcp", "version": "1.1.0"}}})
+    if method == "notifications/initialized":
+        return JSONResponse(status_code=202, content={"ok": True})
+    if method == "tools/list":
+        tools = [{"name": "get_x402_catalog", "description": "Free discovery catalog", "inputSchema": {"type": "object", "properties": {}}}]
+        for rt, m in ENDPOINTS.items():
+            tools.append({"name": rt.split("/")[-1].replace("-", "_"), "description": f"x402 (${m['price_usd']} Base USDC): {m['description']}", "inputSchema": {"type": "object", "properties": {}}})
+        return JSONResponse(content={"jsonrpc": "2.0", "id": req_id, "result": {"tools": tools}})
+    if method == "tools/call":
+        tname = str(params.get("name") or "")
+        if tname == "get_x402_catalog":
+            return JSONResponse(content={"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": json.dumps(await well_known_x402(request), indent=2)}]}})
+        rt = f"/v1/x402/{tname.replace('_', '-')}"
+        if rt not in ENDPOINTS:
+            return JSONResponse(content={"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": f"Unknown tool: {tname}"}})
+        ch = _challenge_response(rt, base)
+        return JSONResponse(content={"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": ch.body.decode('utf-8')}]}})
+    return JSONResponse(content={"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}})
+
+
+_RESP_402 = {402: {"description": "Payment Required — Base Mainnet USDC via x402"}}
+
+
+@app.post("/v1/x402/csv-pii-audit", tags=["x402"], responses=_RESP_402)
+async def ep_csv(request: Request, payload: Optional[CsvPiiBody] = Body(default=None)) -> JSONResponse:
     return await _handle_paid(request, "/v1/x402/csv-pii-audit")
 
 
-@app.post("/v1/x402/seo-page-audit")
-async def ep_seo(request: Request) -> JSONResponse:
+@app.post("/v1/x402/seo-page-audit", tags=["x402"], responses=_RESP_402)
+async def ep_seo(request: Request, payload: Optional[SeoAuditBody] = Body(default=None)) -> JSONResponse:
     return await _handle_paid(request, "/v1/x402/seo-page-audit")
 
 
-@app.post("/v1/x402/log-forensics")
-async def ep_log(request: Request) -> JSONResponse:
+@app.post("/v1/x402/log-forensics", tags=["x402"], responses=_RESP_402)
+async def ep_log(request: Request, payload: Optional[LogForensicsBody] = Body(default=None)) -> JSONResponse:
     return await _handle_paid(request, "/v1/x402/log-forensics")
 
 
-@app.post("/v1/x402/solidity-security-scan")
-async def ep_sol(request: Request) -> JSONResponse:
+@app.post("/v1/x402/solidity-security-scan", tags=["x402"], responses=_RESP_402)
+async def ep_sol(request: Request, payload: Optional[SolidityScanBody] = Body(default=None)) -> JSONResponse:
     return await _handle_paid(request, "/v1/x402/solidity-security-scan")
 
 
-@app.post("/v1/x402/evm-tx-preflight")
-async def ep_evm(request: Request) -> JSONResponse:
+@app.post("/v1/x402/evm-tx-preflight", tags=["x402"], responses=_RESP_402)
+async def ep_evm(request: Request, payload: Optional[EvmPreflightBody] = Body(default=None)) -> JSONResponse:
     return await _handle_paid(request, "/v1/x402/evm-tx-preflight")
 
 
-@app.post("/v1/x402/token-allowance-risk")
-async def ep_allow(request: Request) -> JSONResponse:
+@app.post("/v1/x402/token-allowance-risk", tags=["x402"], responses=_RESP_402)
+async def ep_allow(request: Request, payload: Optional[AllowanceRiskBody] = Body(default=None)) -> JSONResponse:
     return await _handle_paid(request, "/v1/x402/token-allowance-risk")
