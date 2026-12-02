@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: sovereign-x402-gateway
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn api.index:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: X402_PAY_TO
+        value: "0x24b41A1A536aA9969AEC93aDf2E2f4A9eC22c2Dc"
+      - key: X402_FACILITATOR_URL
+        value: "https://facilitator.payai.network"

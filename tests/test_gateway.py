@@ -1,0 +1,39 @@
+from fastapi.testclient import TestClient
+
+from api.index import PAY_TO, app
+
+client = TestClient(app)
+
+
+def test_health_and_discovery():
+    r = client.get("/health")
+    assert r.status_code == 200
+    assert r.json()["endpoints"] == 6
+    assert r.json()["payTo"] == PAY_TO
+
+    wk = client.get("/.well-known/x402")
+    assert wk.status_code == 200
+    assert len(wk.json()["resources"]) == 6
+
+    llms = client.get("/llms.txt")
+    assert llms.status_code == 200
+    assert "Base Mainnet USDC" in llms.text
+
+
+def test_all_six_endpoints_return_honest_402():
+    routes = [
+        "/v1/x402/csv-pii-audit",
+        "/v1/x402/seo-page-audit",
+        "/v1/x402/log-forensics",
+        "/v1/x402/solidity-security-scan",
+        "/v1/x402/evm-tx-preflight",
+        "/v1/x402/token-allowance-risk",
+    ]
+    for rt in routes:
+        resp = client.post(rt, json={})
+        assert resp.status_code == 402
+        assert "PAYMENT-REQUIRED" in resp.headers
+        body = resp.json()
+        assert body["x402Version"] == 2
+        assert body["accepts"][0]["payTo"] == PAY_TO
+        assert body["accepts"][0]["network"] == "eip155:8453"
