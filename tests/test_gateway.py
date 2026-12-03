@@ -45,3 +45,13 @@ def test_all_six_endpoints_return_honest_402():
         assert body["x402Version"] == 2
         assert body["accepts"][0]["payTo"] == PAY_TO
         assert body["accepts"][0]["network"] == "eip155:8453"
+
+
+def test_free_geo_scan_blacklist_and_validation():
+    bad = client.post("/api/geo/scan", json={"domain": "https://tradingview.com"})
+    assert bad.status_code == 400
+    assert bad.json()["ok"] is False
+
+    empty = client.post("/api/geo/scan", json={"domain": ""})
+    assert empty.status_code == 400
+

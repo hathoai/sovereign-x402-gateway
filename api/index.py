@@ -22,6 +22,7 @@ import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import Body, FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
@@ -125,10 +126,53 @@ ENDPOINTS: Dict[str, Dict[str, Any]] = {
 
 app = FastAPI(
     title="Sovereign x402 Engineering & Web3 Security API",
-    version="1.2.0",
+    version="1.3.0",
     description="8 deterministic pay-per-call Data, SEO, Log Forensics, Live EVM Token & GEO Domain Intelligence APIs settled in Base Mainnet USDC via x402.",
     contact={"name": "Sovereign Engineering Studio", "url": "https://hathoai.github.io/", "email": "security@hathoai.github.io"},
 )
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["*"],
+)
+
+METRICS: Dict[str, int] = {
+    "total_requests": 0,
+    "x402_challenges": 0,
+    "x402_settled": 0,
+    "geo_scans": 0,
+    "mcp_calls": 0,
+}
+
+AI_CRAWLERS = [
+    "GPTBot",
+    "OAI-SearchBot",
+    "ClaudeBot",
+    "PerplexityBot",
+    "Google-Extended",
+    "Applebot-Extended",
+    "CCBot",
+    "Bytespider",
+]
+
+
+@app.middleware("http")
+async def _track_metrics(request: Request, call_next):
+    METRICS["total_requests"] += 1
+    p = request.url.path
+    if p == "/mcp":
+        METRICS["mcp_calls"] += 1
+    elif p == "/api/geo/scan":
+        METRICS["geo_scans"] += 1
+    resp = await call_next(request)
+    if p.startswith("/v1/x402/"):
+        if resp.status_code == 402:
+            METRICS["x402_challenges"] += 1
+        elif resp.status_code == 200:
+            METRICS["x402_settled"] += 1
+    return resp
 
 
 def _public_base(req: Request) -> str:
@@ -496,18 +540,99 @@ def _run_domain_trust_geo_intel(body: Dict[str, Any]) -> Dict[str, Any]:
     st_home, html, hdrs = _get(f"https://{host}/")
     st_rob, rob_txt, _ = _get(f"https://{host}/robots.txt")
     st_llm, llm_txt, _ = _get(f"https://{host}/llms.txt")
+    st_llm_full, llm_full_txt, _ = _get(f"https://{host}/llms-full.txt")
     has_llms = st_llm == 200 and len(llm_txt.strip()) >= 40
+    has_llms_full = st_llm_full == 200 and len(llm_full_txt.strip()) >= 80
     has_jsonld = bool(re.search(r'application/ld\+json', html, re.I))
+    has_og = bool(re.search(r'property=["\']og:title["\']', html, re.I))
+    title_m = re.search(r"<title[^>]*>(.*?)</title>", html, re.I | re.S)
+    meta_m = re.search(r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']+)', html, re.I)
+    has_title = bool(title_m and title_m.group(1).strip())
+    has_meta_desc = bool(meta_m and len(meta_m.group(1).strip()) >= 30)
     has_hsts = "strict-transport-security" in hdrs
-    score = 100 - (0 if has_llms else 25) - (0 if has_jsonld else 20) - (0 if has_hsts else 10) - (0 if st_rob == 200 else 10)
+    has_csp = "content-security-policy" in hdrs
+    has_xfo = "x-frame-options" in hdrs
+
+    # Parse robots.txt for 8 AI crawlers
+    crawler_status: Dict[str, str] = {}
+    blocked_bots: List[str] = []
+    rob_lines = [ln.split("#", 1)[0].strip() for ln in rob_txt.splitlines()]
+    agent_rules: Dict[str, List[str]] = {}
+    cur_agents: List[str] = []
+    for ln in rob_lines:
+        if not ln or ":" not in ln:
+            continue
+        k, v = [p.strip() for p in ln.split(":", 1)]
+        kl = k.lower()
+        if kl == "user-agent":
+            cur_agents = [v.lower()]
+        elif kl == "disallow" and cur_agents:
+            for a in cur_agents:
+                agent_rules.setdefault(a, []).append(v)
+    wildcard_blocks_all = "/" in agent_rules.get("*", [])
+    for bot in AI_CRAWLERS:
+        rules = agent_rules.get(bot.lower())
+        if rules is not None:
+            is_blocked = "/" in rules
+        else:
+            is_blocked = wildcard_blocks_all
+        crawler_status[bot] = "BLOCKED" if is_blocked else "ALLOWED"
+        if is_blocked:
+            blocked_bots.append(bot)
+
+    issues: List[str] = []
+    score = 100
+    if not has_llms:
+        score -= 22
+        issues.append("Missing /llms.txt — ChatGPT Search, Claude & Perplexity lack a structured brand index.")
+    if not has_llms_full:
+        score -= 8
+        issues.append("Missing /llms-full.txt — AI agents cannot ingest full product/pricing specs in one fetch.")
+    if not has_jsonld:
+        score -= 18
+        issues.append("No JSON-LD Schema.org structured data detected on homepage.")
+    if not has_og:
+        score -= 8
+        issues.append("Missing OpenGraph (og:title) social citation card metadata.")
+    if not has_title or not has_meta_desc:
+        score -= 10
+        issues.append("Missing or weak <title> / <meta name='description'> citation snippet.")
+    if st_rob != 200:
+        score -= 8
+        issues.append("Missing /robots.txt crawler directive file.")
+    if blocked_bots:
+        score -= min(20, len(blocked_bots) * 5)
+        issues.append(f"AI Crawlers explicitly blocked in robots.txt: {', '.join(blocked_bots[:5])}")
+    if not has_hsts:
+        score -= 6
+        issues.append("Missing Strict-Transport-Security (HSTS) trust header.")
+
+    score = max(0, min(100, score))
+    grade = "A" if score >= 90 else "B" if score >= 75 else "C" if score >= 60 else "D" if score >= 45 else "F"
     return {
+        "ok": True,
         "domain": host,
         "http_status": st_home,
-        "geo_ai_score": max(0, score),
+        "geo_ai_score": score,
+        "grade": grade,
         "has_robots_txt": st_rob == 200,
         "has_llms_txt": has_llms,
+        "has_llms_full_txt": has_llms_full,
         "has_json_ld": has_jsonld,
+        "has_opengraph": has_og,
         "has_hsts": has_hsts,
+        "has_csp": has_csp,
+        "has_x_frame_options": has_xfo,
+        "ai_crawlers": crawler_status,
+        "blocked_ai_crawlers": blocked_bots,
+        "issues": issues,
+        "fix_pack_offer": {
+            "sku": "GEO-FIX-PACK-MICRO",
+            "price_usd": 19,
+            "usdc_price_usd": 17.10,
+            "full_suite_gumroad": "https://haminthoai.gumroad.com/l/ukjvnb",
+            "live_checkout_hub": "https://hathoai.github.io/go/store.html",
+        },
     }
 
 
@@ -541,7 +666,21 @@ async def root(request: Request) -> Dict[str, Any]:
 
 @app.get("/health")
 async def health() -> Dict[str, Any]:
-    return {"ok": True, "payTo": PAY_TO, "network": "eip155:8453", "endpoints": len(ENDPOINTS)}
+    return {
+        "ok": True,
+        "payTo": PAY_TO,
+        "network": "eip155:8453",
+        "endpoints": len(ENDPOINTS),
+        "metrics": METRICS,
+    }
+
+
+@app.post("/api/geo/scan", tags=["Free Lead Magnet"])
+async def free_geo_scan(payload: DomainTrustGeoBody) -> JSONResponse:
+    res = _run_domain_trust_geo_intel({"domain": payload.domain})
+    if "error" in res:
+        return JSONResponse(status_code=400, content={"ok": False, **res})
+    return JSONResponse(status_code=200, content=res)
 
 
 @app.get("/.well-known/x402")
