@@ -23,7 +23,10 @@ def test_health_and_discovery():
     assert client.get("/agents.json").status_code == 200
     mcp = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     assert mcp.status_code == 200
-    assert len(mcp.json()["result"]["tools"]) == 9
+    tools = mcp.json()["result"]["tools"]
+    assert len(tools) == 10
+    paid_tools = [t for t in tools if t["name"] != "get_x402_catalog"]
+    assert all(len(t["inputSchema"].get("properties", {})) >= 1 for t in paid_tools)
 
 
 def test_all_six_endpoints_return_honest_402():

@@ -138,12 +138,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-METRICS: Dict[str, int] = {
+METRICS: Dict[str, Any] = {
     "total_requests": 0,
     "x402_challenges": 0,
     "x402_settled": 0,
     "geo_scans": 0,
     "mcp_calls": 0,
+    "paths": {},
 }
 
 AI_CRAWLERS = [
@@ -161,7 +162,10 @@ AI_CRAWLERS = [
 @app.middleware("http")
 async def _track_metrics(request: Request, call_next):
     METRICS["total_requests"] += 1
-    p = request.url.path
+    p = request.url.path[:80]
+    paths = METRICS["paths"]
+    if len(paths) < 40 or p in paths:
+        paths[p] = paths.get(p, 0) + 1
     if p == "/mcp":
         METRICS["mcp_calls"] += 1
     elif p == "/api/geo/scan":
@@ -758,6 +762,18 @@ async def agents_json(request: Request) -> Dict[str, Any]:
     }
 
 
+MCP_MODELS: Dict[str, Any] = {
+    "/v1/x402/csv-pii-audit": CsvPiiBody,
+    "/v1/x402/seo-page-audit": SeoAuditBody,
+    "/v1/x402/log-forensics": LogForensicsBody,
+    "/v1/x402/solidity-security-scan": SolidityScanBody,
+    "/v1/x402/evm-tx-preflight": EvmPreflightBody,
+    "/v1/x402/token-allowance-risk": AllowanceRiskBody,
+    "/v1/x402/evm-token-deep-intel": EvmTokenDeepIntelBody,
+    "/v1/x402/domain-trust-geo-intel": DomainTrustGeoBody,
+}
+
+
 @app.post("/mcp", tags=["MCP Streamable HTTP"])
 async def mcp_http(request: Request) -> JSONResponse:
     base = _public_base(request)
@@ -769,22 +785,47 @@ async def mcp_http(request: Request) -> JSONResponse:
     method = str(msg.get("method") or "")
     params = msg.get("params") or {}
     if method == "initialize":
-        return JSONResponse(content={"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}, "serverInfo": {"name": "sovereign-x402-gateway-mcp", "version": "1.1.0"}}})
+        return JSONResponse(content={"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}, "serverInfo": {"name": "sovereign-x402-gateway-mcp", "version": "1.3.0"}}})
     if method == "notifications/initialized":
         return JSONResponse(status_code=202, content={"ok": True})
     if method == "tools/list":
-        tools = [{"name": "get_x402_catalog", "description": "Free discovery catalog", "inputSchema": {"type": "object", "properties": {}}}]
+        tools = [
+            {
+                "name": "get_x402_catalog",
+                "description": "Free discovery catalog of all 8 Base Mainnet USDC x402 engineering & Web3 security APIs, pricing, and payTo address.",
+                "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+            },
+            {
+                "name": "free_geo_ai_visibility_scan",
+                "description": "Free live AI-Search (GEO) visibility scan for any public domain: checks 8 AI crawlers in robots.txt, /llms.txt, JSON-LD, OpenGraph, and HSTS.",
+                "inputSchema": DomainTrustGeoBody.model_json_schema(),
+            },
+        ]
         for rt, m in ENDPOINTS.items():
-            tools.append({"name": rt.split("/")[-1].replace("-", "_"), "description": f"x402 (${m['price_usd']} Base USDC): {m['description']}", "inputSchema": {"type": "object", "properties": {}}})
+            model_cls = MCP_MODELS.get(rt)
+            schema = model_cls.model_json_schema() if model_cls else {"type": "object", "properties": {}}
+            tools.append({
+                "name": rt.split("/")[-1].replace("-", "_"),
+                "description": f"x402 (${m['price_usd']} Base Mainnet USDC): {m['description']}",
+                "inputSchema": schema,
+            })
         return JSONResponse(content={"jsonrpc": "2.0", "id": req_id, "result": {"tools": tools}})
     if method == "tools/call":
         tname = str(params.get("name") or "")
+        args = params.get("arguments") or {}
         if tname == "get_x402_catalog":
             return JSONResponse(content={"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": json.dumps(await well_known_x402(request), indent=2)}]}})
+        if tname == "free_geo_ai_visibility_scan":
+            res = _run_domain_trust_geo_intel(args if isinstance(args, dict) else {})
+            return JSONResponse(content={"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": json.dumps(res, indent=2)}]}})
         rt = f"/v1/x402/{tname.replace('_', '-')}"
         if rt not in ENDPOINTS:
             return JSONResponse(content={"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": f"Unknown tool: {tname}"}})
-        ch = _challenge_response(rt, base)
+        ok, settlement, err = _verify_and_settle(request, rt, base)
+        if ok:
+            res = HANDLERS[rt](args if isinstance(args, dict) else {})
+            return JSONResponse(content={"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": json.dumps({"ok": True, "route": rt, "settlement": settlement, "result": res}, indent=2)}]}})
+        ch = _challenge_response(rt, base, err)
         return JSONResponse(content={"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": ch.body.decode('utf-8')}]}})
     return JSONResponse(content={"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}})
 
