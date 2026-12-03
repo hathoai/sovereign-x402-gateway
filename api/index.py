@@ -171,7 +171,10 @@ def _challenge_response(route: str, base_url: str, err: str = "Payment required 
         "accepts": [req_obj],
         "extensions": {
             "bazaar": {
-                "info": {"input": {"type": "http", "method": "POST", "bodyType": "json"}, "output": {"type": "json"}},
+                "info": {
+                    "input": {"type": "http", "method": "POST", "bodyType": "json", "body": {"example": True}},
+                    "output": {"type": "json", "example": {"ok": True, "route": route, "result": {"status": "ok"}}},
+                },
                 "schema": {
                     "$schema": "https://json-schema.org/draft/2020-12/schema",
                     "type": "object",
@@ -189,11 +192,18 @@ def _challenge_response(route: str, base_url: str, err: str = "Payment required 
                         "output": {
                             "type": "object",
                             "properties": {
-                                "ok": {"type": "boolean"},
-                                "route": {"type": "string"},
-                                "result": {"type": "object"},
+                                "type": {"const": "json"},
+                                "example": {
+                                    "type": "object",
+                                    "properties": {
+                                        "ok": {"type": "boolean"},
+                                        "route": {"type": "string"},
+                                        "result": {"type": "object"},
+                                    },
+                                    "required": ["ok", "result"],
+                                },
                             },
-                            "required": ["ok", "result"],
+                            "required": ["type", "example"],
                         },
                     },
                     "required": ["input", "output"],
