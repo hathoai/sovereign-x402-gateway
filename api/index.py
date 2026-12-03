@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import Body, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
 class CsvPiiBody(BaseModel):
@@ -141,7 +141,9 @@ app.add_middleware(
 METRICS: Dict[str, Any] = {
     "total_requests": 0,
     "x402_challenges": 0,
+    "x402_payment_attempts": 0,
     "x402_settled": 0,
+    "last_settlement_error": "",
     "geo_scans": 0,
     "mcp_calls": 0,
     "paths": {},
@@ -732,10 +734,26 @@ async def llms_txt(request: Request) -> str:
     return "\n".join(lines) + "\n"
 
 
+@app.get("/robots.txt", response_class=PlainTextResponse)
+async def robots_txt() -> str:
+    return "User-agent: *\nAllow: /\n"
+
+
+@app.get("/favicon.ico")
+async def favicon() -> Response:
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0f172a"/><text x="16" y="21" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="14" fill="#10b981">S</text></svg>'
+    return Response(content=svg, media_type="image/svg+xml")
+
+
 async def _handle_paid(request: Request, route: str) -> JSONResponse:
     base = _public_base(request)
+    has_pay_hdr = bool(request.headers.get("payment-signature") or request.headers.get("x-payment"))
+    if has_pay_hdr:
+        METRICS["x402_payment_attempts"] += 1
     ok, settlement, err = _verify_and_settle(request, route, base)
     if not ok:
+        if has_pay_hdr and err:
+            METRICS["last_settlement_error"] = str(err)[:200]
         return _challenge_response(route, base, err)
     try:
         body = await request.json()
@@ -894,6 +912,14 @@ async def mcp_http(request: Request) -> JSONResponse:
 
 
 _RESP_402 = {402: {"description": "Payment Required — Base Mainnet USDC via x402"}}
+
+
+@app.get("/v1/x402/{slug}", include_in_schema=False)
+async def ep_get_challenge(slug: str, request: Request) -> JSONResponse:
+    rt = f"/v1/x402/{slug}"
+    if rt not in ENDPOINTS:
+        return JSONResponse(status_code=404, content={"error": "Unknown x402 endpoint"})
+    return _challenge_response(rt, _public_base(request))
 
 
 @app.post("/v1/x402/csv-pii-audit", tags=["x402"], responses=_RESP_402)
