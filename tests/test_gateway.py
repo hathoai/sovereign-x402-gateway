@@ -25,6 +25,7 @@ def test_health_and_discovery():
     assert a2a.status_code == 200
     assert len(a2a.json()["skills"]) == 8
     assert client.get("/.well-known/agent-card.json").status_code == 200
+    assert client.get("/mcp").status_code == 200
     mcp = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     assert mcp.status_code == 200
     tools = mcp.json()["result"]["tools"]

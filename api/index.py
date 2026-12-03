@@ -822,6 +822,21 @@ MCP_MODELS: Dict[str, Any] = {
 }
 
 
+@app.get("/mcp", tags=["MCP Streamable HTTP"])
+async def mcp_http_info(request: Request) -> Dict[str, Any]:
+    base = _public_base(request)
+    return {
+        "ok": True,
+        "protocol": "MCP Streamable HTTP (JSON-RPC 2.0 via POST /mcp)",
+        "serverInfo": {"name": "sovereign-x402-gateway-mcp", "version": "1.3.2"},
+        "endpoint": f"{base}/mcp",
+        "x402_discovery": f"{base}/.well-known/x402",
+        "agent_card": f"{base}/.well-known/agent.json",
+        "tools_count": len(ENDPOINTS) + 2,
+        "usage": "Send POST /mcp with JSON-RPC 2.0 payload (initialize, tools/list, tools/call).",
+    }
+
+
 @app.post("/mcp", tags=["MCP Streamable HTTP"])
 async def mcp_http(request: Request) -> JSONResponse:
     base = _public_base(request)
