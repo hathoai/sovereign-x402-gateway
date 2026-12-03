@@ -660,6 +660,23 @@ async def root(request: Request) -> Dict[str, Any]:
     return {
         "service": "Sovereign x402 Engineering & Web3 Security API",
         "hub": "https://hathoai.github.io/",
+        "fast_track_sprints": [
+            {
+                "sku": "DATA-RESCUE-24H",
+                "title": "24h Data Hygiene & PII Pipeline Rescue",
+                "price_usd": 49,
+                "price_base_usdc": 45,
+                "live_demo": "https://hathoai.github.io/tools/csv-to-sql-pii.html",
+                "sample_report": "https://hathoai.github.io/demos/data-rescue-proof-report.html",
+            },
+            {
+                "sku": "SAAS-LAUNCH-VIDEO-24H",
+                "title": "24h Linear/Fireship-Style SaaS Launch Video",
+                "price_usd": 79,
+                "price_base_usdc": 69,
+                "sample_video": "https://hathoai.github.io/assets/saas-launch-demo-100.mp4",
+            },
+        ],
         "mcp_server": "https://github.com/hathoai/sovereign-x402-mcp",
         "payTo": PAY_TO,
         "network": "eip155:8453",
