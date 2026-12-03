@@ -762,6 +762,54 @@ async def agents_json(request: Request) -> Dict[str, Any]:
     }
 
 
+@app.get("/.well-known/agent.json")
+@app.get("/.well-known/agent-card.json")
+async def well_known_agent_card(request: Request) -> Dict[str, Any]:
+    base = _public_base(request)
+    return {
+        "name": "Sovereign Engineering & Web3 Security x402 Agent",
+        "description": "Deterministic pay-per-call Data Hygiene/PII, Technical SEO/GEO, Nginx Log Forensics, Solidity Security, EVM TX Preflight, Token Allowance & Live EVM Token/Domain Intelligence APIs settled in Base Mainnet USDC via x402.",
+        "url": base,
+        "documentationUrl": "https://hathoai.github.io/",
+        "version": "1.3.2",
+        "provider": {
+            "organization": "Sovereign Engineering Studio",
+            "url": "https://hathoai.github.io/",
+        },
+        "capabilities": {
+            "streaming": False,
+            "pushNotifications": False,
+            "stateTransitionHistory": False,
+            "x402": True,
+            "mcp": f"{base}/mcp",
+        },
+        "defaultInputModes": ["application/json"],
+        "defaultOutputModes": ["application/json"],
+        "authentication": {"schemes": ["x402"]},
+        "payment": {
+            "protocol": "x402",
+            "x402Version": 2,
+            "network": "eip155:8453",
+            "asset": BASE_USDC,
+            "payTo": PAY_TO,
+            "facilitator": FACILITATOR_URL,
+            "discovery": f"{base}/.well-known/x402",
+        },
+        "skills": [
+            {
+                "id": rt.split("/")[-1],
+                "name": m["title"],
+                "description": f"${m['price_usd']} Base Mainnet USDC via x402 — {m['description']}",
+                "tags": ["x402", "base-usdc", "deterministic"],
+                "endpoint": f"{base}{rt}",
+                "method": "POST",
+                "priceUsd": float(m["price_usd"]),
+            }
+            for rt, m in ENDPOINTS.items()
+        ],
+    }
+
+
 MCP_MODELS: Dict[str, Any] = {
     "/v1/x402/csv-pii-audit": CsvPiiBody,
     "/v1/x402/seo-page-audit": SeoAuditBody,
